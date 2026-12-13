@@ -312,75 +312,11 @@
       
     </div>
     <footer class="article-footer">
-      <a data-url="https://qiu536.github.io/2026/12/13/jwt-principle/" data-id="cuidQyDxwzEZS4-DWk10zIFIO" data-title="JWT 底层原理：为什么是三段式，为什么双端都能解码" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      <a data-url="https://qiu536.github.io/2026/12/13/jwt-principle/" data-id="cuidb3cC-yF4SRi_-B1WQj_W5" data-title="JWT 底层原理：为什么是三段式，为什么双端都能解码" class="article-share-link"><span class="fa fa-share">分享</span></a>
       
       
       
   <ul class="article-tag-list" itemprop="keywords"><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/JWT/" rel="tag">JWT</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" rel="tag">登录鉴权</a></li></ul>
-
-    </footer>
-  </div>
-  
-</article>
-
-
-
-  
-    <article id="post-2026-12-06-data-sync-onboarding" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
-  <div class="article-meta">
-    <a href="/2026/12/06/2026-12-06-data-sync-onboarding/" class="article-date">
-  <time class="dt-published" datetime="2026-12-06T09:20:00.000Z" itemprop="datePublished">2026-12-06</time>
-</a>
-    
-  <div class="article-category">
-    <a class="article-category-link" href="/categories/%E5%85%A5%E8%81%8C%E5%87%86%E5%A4%87/">入职准备</a>
-  </div>
-
-  </div>
-  <div class="article-inner">
-    
-    
-      <header class="article-header">
-        
-  
-    <h1 itemprop="name">
-      <a class="p-name article-title" href="/2026/12/06/2026-12-06-data-sync-onboarding/">跨境数据中台入职准备：从三套系统到一条链路</a>
-    </h1>
-  
-
-      </header>
-    
-    <div class="e-content article-entry" itemprop="articleBody">
-      
-        <p>下周入职的岗位核心是数据中台，同时配合推进 Agent 项目。入职前先把业务链路和系统现状梳理清楚，避免上手后只停留在”接需求—改代码”的循环里。</p>
-<h2 id="一、要打通的业务链路"><a href="#一、要打通的业务链路" class="headerlink" title="一、要打通的业务链路"></a>一、要打通的业务链路</h2><p>目标链路是「产品下单 → 采购 → 仓库入库 → 对账付款」，涉及采购、仓库、财务三个环节：</p>
-<ol>
-<li><strong>下单</strong>：平台订单汇总成补货需求，核心字段是 SKU、数量、店铺、预计发货日。</li>
-<li><strong>采购</strong>：生成 PO 发给供应商，跟踪单价、交期与到货状态。</li>
-<li><strong>入库</strong>：到货后质检、上架，形成库存台账和批次记录。</li>
-<li><strong>对账付款</strong>：用采购单、入库单、发票做三单匹配，生成应付单，财务付款后核销。</li>
-</ol>
-<p>跨境电商还要额外考虑头程物流、清关、海外仓或 FBA 入仓，以及多币种汇率换算。这条链上每一步都会产生单据，单据之间必须能对上。</p>
-<h2 id="二、现状问题：数据不通"><a href="#二、现状问题：数据不通" class="headerlink" title="二、现状问题：数据不通"></a>二、现状问题：数据不通</h2><p>公司目前处于”百花齐放”状态：采购、仓库、财务各有一套软件，业务人员还用 AI 工具各自搭过系统。三个主要数据源（飞书、简道云、领星 ERP）各自落库，编码、单号、金额口径都不统一。</p>
-<p>后果很直接：同一个 SKU 在三套系统里是三个编码，采购单和入库单对不上，财务对账只能人工核对。更关键的是，之前尝试 Agent 项目踩过坑——数据不集中，Agent 拿不到干净的输入，就跑不出可信的结果。</p>
-<h2 id="三、切入方案"><a href="#三、切入方案" class="headerlink" title="三、切入方案"></a>三、切入方案</h2><p>第一阶段不做 AI，先做数据治理：</p>
-<ul>
-<li><strong>统一主数据</strong>：SKU、供应商、仓库、店铺建主数据表，维护外部 ID 到内部 ID 的映射（<code>source_system + external_id → internal_id</code>）。</li>
-<li><strong>设计同步链路</strong>：全量初始化 + 增量同步，增量用 <code>update_time</code> 或 binlog CDC；定时调度、失败重试、异常告警。</li>
-<li><strong>保证幂等</strong>：唯一索引 + upsert，避免重复同步产生脏数据。</li>
-<li><strong>对账校验</strong>：按日汇总条数和金额，差异写入异常表，人工兜底。</li>
-<li><strong>性能</strong>：数据量在十万到百万级，不需要分库分表。重点是索引设计、批量写入、分页查询，以及热点配置走缓存——服务器 HDD 居多，数据库响应慢。</li>
-</ul>
-<h2 id="四、下一步"><a href="#四、下一步" class="headerlink" title="四、下一步"></a>四、下一步</h2><p>第一周先画业务链路图和数据流图，拿到领导确认；再选一个最小闭环（采购单到入库单对账）做详细调研，产出数据字典和同步设计文档。按”先调研、再设计、后实现”推进，不跳步。</p>
-
-      
-    </div>
-    <footer class="article-footer">
-      <a data-url="https://qiu536.github.io/2026/12/06/2026-12-06-data-sync-onboarding/" data-id="cuidndDBAVc5StWSlLOY3Ksib" data-title="跨境数据中台入职准备：从三套系统到一条链路" class="article-share-link"><span class="fa fa-share">分享</span></a>
-      
-      
-      
-  <ul class="article-tag-list" itemprop="keywords"><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E4%B8%AD%E5%8F%B0/" rel="tag">数据中台</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" rel="tag">数据库</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E8%B7%A8%E5%A2%83%E4%B8%9A%E5%8A%A1/" rel="tag">跨境业务</a></li></ul>
 
     </footer>
   </div>
@@ -400,7 +336,7 @@
   <div class="widget-wrap">
     <h3 class="widget-title">分类</h3>
     <div class="widget">
-      <ul class="category-list"><li class="category-list-item"><a class="category-list-link" href="/categories/%E5%85%A5%E8%81%8C%E5%87%86%E5%A4%87/">入职准备</a></li><li class="category-list-item"><a class="category-list-link" href="/categories/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/">底层原理</a></li></ul>
+      <ul class="category-list"><li class="category-list-item"><a class="category-list-link" href="/categories/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/">底层原理</a></li></ul>
     </div>
   </div>
 
@@ -410,7 +346,7 @@
   <div class="widget-wrap">
     <h3 class="widget-title">标签</h3>
     <div class="widget">
-      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/JWT/" rel="tag">JWT</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E4%B8%AD%E5%8F%B0/" rel="tag">数据中台</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" rel="tag">数据库</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" rel="tag">登录鉴权</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E8%B7%A8%E5%A2%83%E4%B8%9A%E5%8A%A1/" rel="tag">跨境业务</a></li></ul>
+      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/JWT/" rel="tag">JWT</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" rel="tag">登录鉴权</a></li></ul>
     </div>
   </div>
 
@@ -420,7 +356,7 @@
   <div class="widget-wrap">
     <h3 class="widget-title">标签云</h3>
     <div class="widget tagcloud">
-      <a href="/tags/JWT/" style="font-size: 10px;">JWT</a> <a href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" style="font-size: 10px;">底层原理</a> <a href="/tags/%E6%95%B0%E6%8D%AE%E4%B8%AD%E5%8F%B0/" style="font-size: 10px;">数据中台</a> <a href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" style="font-size: 10px;">数据库</a> <a href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" style="font-size: 10px;">登录鉴权</a> <a href="/tags/%E8%B7%A8%E5%A2%83%E4%B8%9A%E5%8A%A1/" style="font-size: 10px;">跨境业务</a>
+      <a href="/tags/JWT/" style="font-size: 10px;">JWT</a> <a href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" style="font-size: 10px;">底层原理</a> <a href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" style="font-size: 10px;">登录鉴权</a>
     </div>
   </div>
 
@@ -443,10 +379,6 @@
         
           <li>
             <a href="/2026/12/13/jwt-principle/">JWT 底层原理：为什么是三段式，为什么双端都能解码</a>
-          </li>
-        
-          <li>
-            <a href="/2026/12/06/2026-12-06-data-sync-onboarding/">跨境数据中台入职准备：从三套系统到一条链路</a>
           </li>
         
       </ul>
