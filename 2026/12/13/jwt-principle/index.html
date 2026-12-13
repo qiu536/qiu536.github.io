@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   
   
-  <title>JWT 底层原理：为什么是三段式，为什么双端都能解码 | FDE 学习笔记</title>
+  <title>JWT 底层原理：为什么是三段式，为什么双端都能解码 | 技术学习笔记</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
   <meta name="description" content="JWT 底层原理：为什么是三段式，为什么双端都能解码理解 JWT，通常会卡在几个问题上：  登录鉴权为什么选 JWT？ JWT 为什么是三段式？ 为什么说 JWT 是安全的？ 为什么服务端能解码，客户端也能解码？ 两边都能解码，为什么还能保持正确性？  只停留在”登录生成 token、前端带着 token 请求、后端校验”这个使用层面，是答不上这些问题的。这篇文章把 JWT 的底层机制讲清楚。 一">
 <meta property="og:type" content="article">
 <meta property="og:title" content="JWT 底层原理：为什么是三段式，为什么双端都能解码">
 <meta property="og:url" content="https://qiu536.github.io/2026/12/13/jwt-principle/index.html">
-<meta property="og:site_name" content="FDE 学习笔记">
+<meta property="og:site_name" content="技术学习笔记">
 <meta property="og:description" content="JWT 底层原理：为什么是三段式，为什么双端都能解码理解 JWT，通常会卡在几个问题上：  登录鉴权为什么选 JWT？ JWT 为什么是三段式？ 为什么说 JWT 是安全的？ 为什么服务端能解码，客户端也能解码？ 两边都能解码，为什么还能保持正确性？  只停留在”登录生成 token、前端带着 token 请求、后端校验”这个使用层面，是答不上这些问题的。这篇文章把 JWT 的底层机制讲清楚。 一">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T12:15:00.000Z">
@@ -21,7 +21,7 @@
 <meta property="article:tag" content="登录鉴权">
 <meta name="twitter:card" content="summary">
   
-    <link rel="alternate" href="/atom.xml" title="FDE 学习笔记" type="application/atom+xml">
+    <link rel="alternate" href="/atom.xml" title="技术学习笔记" type="application/atom+xml">
   
   
     <link rel="shortcut icon" href="/favicon.png">
@@ -49,11 +49,11 @@
   <div id="header-outer" class="outer">
     <div id="header-title" class="inner">
       <h1 id="logo-wrap">
-        <a href="/" id="logo">FDE 学习笔记</a>
+        <a href="/" id="logo">技术学习笔记</a>
       </h1>
       
         <h2 id="subtitle-wrap">
-          <a href="/" id="subtitle">数据中台 · 跨境业务 · 工程实践</a>
+          <a href="/" id="subtitle">底层原理 · 工程实践 · 持续记录</a>
         </h2>
       
     </div>
@@ -314,7 +314,7 @@
       
     </div>
     <footer class="article-footer">
-      <a data-url="https://qiu536.github.io/2026/12/13/jwt-principle/" data-id="cuidb3cC-yF4SRi_-B1WQj_W5" data-title="JWT 底层原理：为什么是三段式，为什么双端都能解码" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      <a data-url="https://qiu536.github.io/2026/12/13/jwt-principle/" data-id="cuid6zqF0XjGs44Sh7DvGf1kb" data-title="JWT 底层原理：为什么是三段式，为什么双端都能解码" class="article-share-link"><span class="fa fa-share">分享</span></a>
       
       
       
