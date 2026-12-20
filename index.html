@@ -79,6 +79,185 @@
       <div class="outer">
         <section id="main">
   
+    <article id="post-mvcc-principle" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
+  <div class="article-meta">
+    <a href="/2026/12/20/mvcc-principle/" class="article-date">
+  <time class="dt-published" datetime="2026-12-20T06:20:00.000Z" itemprop="datePublished">2026-12-20</time>
+</a>
+    
+  <div class="article-category">
+    <a class="article-category-link" href="/categories/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/">底层原理</a>
+  </div>
+
+  </div>
+  <div class="article-inner">
+    
+    
+      <header class="article-header">
+        
+  
+    <h1 itemprop="name">
+      <a class="p-name article-title" href="/2026/12/20/mvcc-principle/">MVCC 原理：读写为什么能并发不冲突</a>
+    </h1>
+  
+
+      </header>
+    
+    <div class="e-content article-entry" itemprop="articleBody">
+      
+        <h1 id="MVCC-原理：读写为什么能并发不冲突"><a href="#MVCC-原理：读写为什么能并发不冲突" class="headerlink" title="MVCC 原理：读写为什么能并发不冲突"></a>MVCC 原理：读写为什么能并发不冲突</h1><p>数据库里有个常见现象：一个事务在改数据，另一个事务同时读同一行，读事务不会被写事务阻塞。这背后就是 MVCC（Multi-Version Concurrency Control，多版本并发控制）。</p>
+<h2 id="一、MVCC-是什么"><a href="#一、MVCC-是什么" class="headerlink" title="一、MVCC 是什么"></a>一、MVCC 是什么</h2><p>MVCC 的核心思路：<strong>不直接覆盖旧数据，而是保留多个版本，让不同事务看到不同版本的数据</strong>。</p>
+<p>写事务修改一行时，旧版本不删除，而是存下来；读事务根据自己产生的时间点，读取当时能看到的那一个版本。结果是：</p>
+<ul>
+<li>读不阻塞写，写不阻塞读</li>
+<li>读事务看到的是一致性快照，不受其他事务中途修改影响</li>
+</ul>
+<h2 id="二、三个实现基础"><a href="#二、三个实现基础" class="headerlink" title="二、三个实现基础"></a>二、三个实现基础</h2><p>InnoDB 的 MVCC 依赖三样东西。</p>
+<h3 id="1-隐藏字段"><a href="#1-隐藏字段" class="headerlink" title="1. 隐藏字段"></a>1. 隐藏字段</h3><p>每行记录除了你定义的列，还有几个隐藏列：</p>
+<table>
+<thead>
+<tr>
+<th>隐藏字段</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>DB_TRX_ID</code></td>
+<td>最后修改这行的事务 ID</td>
+</tr>
+<tr>
+<td><code>DB_ROLL_PTR</code></td>
+<td>回滚指针，指向 undo log 里的旧版本</td>
+</tr>
+<tr>
+<td><code>DB_ROW_ID</code></td>
+<td>行 ID（无主键时生成）</td>
+</tr>
+</tbody></table>
+<h3 id="2-undo-log-版本链"><a href="#2-undo-log-版本链" class="headerlink" title="2. undo log 版本链"></a>2. undo log 版本链</h3><p>同一行被多次修改后，每次的旧版本通过 <code>DB_ROLL_PTR</code> 串成一条链：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">当前行 (trx_id=300)</span><br><span class="line">   ↓ DB_ROLL_PTR</span><br><span class="line">版本2  (trx_id=200)</span><br><span class="line">   ↓ DB_ROLL_PTR</span><br><span class="line">版本1  (trx_id=100)</span><br></pre></td></tr></table></figure>
+
+<p>链头是最新版本，往回是历史版本。读事务就是在这条链上找”自己该看的那一版”。</p>
+<h3 id="3-ReadView"><a href="#3-ReadView" class="headerlink" title="3. ReadView"></a>3. ReadView</h3><p>ReadView 是事务执行快照读时生成的一个视图，记录四件事：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>m_ids</code></td>
+<td>生成时活跃（未提交）的事务 ID 集合</td>
+</tr>
+<tr>
+<td><code>min_trx_id</code></td>
+<td><code>m_ids</code> 中最小值</td>
+</tr>
+<tr>
+<td><code>max_trx_id</code></td>
+<td>下一个将分配的事务 ID</td>
+</tr>
+<tr>
+<td><code>creator_trx_id</code></td>
+<td>创建该 ReadView 的事务 ID</td>
+</tr>
+</tbody></table>
+<p>判断某个版本是否可见，靠一套规则：</p>
+<ol>
+<li>版本的 <code>trx_id == creator_trx_id</code> → 自己改的，可见</li>
+<li><code>trx_id &lt; min_trx_id</code> → 生成 ReadView 前已提交，可见</li>
+<li><code>trx_id &gt;= max_trx_id</code> → 生成 ReadView 后才开启，不可见</li>
+<li><code>min_trx_id &lt;= trx_id &lt; max_trx_id</code> → 在 <code>m_ids</code> 里则不可见，不在则可见</li>
+</ol>
+<p>不可见就顺着版本链往前找，直到找到可见版本。</p>
+<h2 id="三、快照读与当前读"><a href="#三、快照读与当前读" class="headerlink" title="三、快照读与当前读"></a>三、快照读与当前读</h2><p>MVCC 只对<strong>快照读</strong>生效：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> <span class="keyword">user</span> <span class="keyword">WHERE</span> id <span class="operator">=</span> <span class="number">1</span>;   <span class="comment">-- 快照读，走 MVCC</span></span><br></pre></td></tr></table></figure>
+
+<p>而<strong>当前读</strong>不加 MVCC，直接读最新版本并加锁：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> <span class="keyword">user</span> <span class="keyword">WHERE</span> id <span class="operator">=</span> <span class="number">1</span> <span class="keyword">FOR</span> <span class="keyword">UPDATE</span>;  <span class="comment">-- 当前读</span></span><br><span class="line"><span class="keyword">UPDATE</span> <span class="keyword">user</span> <span class="keyword">SET</span> name <span class="operator">=</span> <span class="string">&#x27;x&#x27;</span> <span class="keyword">WHERE</span> id <span class="operator">=</span> <span class="number">1</span>;     <span class="comment">-- 当前读</span></span><br></pre></td></tr></table></figure>
+
+<p>这是理解 MVCC 边界的关键：它解决的是”普通读”的并发问题，不解决写冲突。</p>
+<h2 id="四、隔离级别里的-MVCC"><a href="#四、隔离级别里的-MVCC" class="headerlink" title="四、隔离级别里的 MVCC"></a>四、隔离级别里的 MVCC</h2><p>MVCC 只在两个隔离级别工作：</p>
+<table>
+<thead>
+<tr>
+<th>隔离级别</th>
+<th>MVCC 行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>READ COMMITTED（RC）</td>
+<td>每条 SELECT 都生成新 ReadView</td>
+</tr>
+<tr>
+<td>REPEATABLE READ（RR）</td>
+<td>事务内第一条 SELECT 生成 ReadView，之后复用</td>
+</tr>
+</tbody></table>
+<p>RC 下同一事务两次读可能看到不同结果（不可重复读）；RR 下整个事务看到同一快照，解决了不可重复读。</p>
+<p>幻读的解决还要靠 next-key lock（间隙锁 + 行锁），MVCC 单独不够。</p>
+<h2 id="五、优点"><a href="#五、优点" class="headerlink" title="五、优点"></a>五、优点</h2><ol>
+<li><strong>读写并发不互斥</strong>：读不阻塞写，写不阻塞读，并发度远高于加锁方案。</li>
+<li><strong>一致性快照</strong>：RR 级别下事务内多次读结果一致，避免不可重复读。</li>
+<li><strong>减少加锁开销</strong>：普通读不用加锁，省去锁竞争和死锁风险。</li>
+<li><strong>回滚高效</strong>：undo log 既服务于 MVCC，也服务于事务回滚，一套机制两用。</li>
+</ol>
+<h2 id="六、缺点"><a href="#六、缺点" class="headerlink" title="六、缺点"></a>六、缺点</h2><ol>
+<li><strong>额外存储开销</strong>：每行要存隐藏字段，旧版本存进 undo log，长时间不清理会占用大量空间。</li>
+<li><strong>版本链过长会变慢</strong>：一行被频繁更新，读事务要沿链遍历多次才能找到可见版本，查询性能下降。</li>
+<li><strong>需要处理 undo log 清理</strong>：InnoDB 靠 purge 线程回收无用版本，清理慢会导致历史链膨胀，甚至撑爆表空间。</li>
+<li><strong>只解决部分隔离问题</strong>：MVCC 不解决幻读，RR 下仍需 next-key lock 配合；写写冲突照样要靠锁。</li>
+<li><strong>长事务危害大</strong>：长事务持有旧 ReadView，导致它之后产生的所有 undo 版本都不能被 purge，空间持续膨胀。</li>
+<li><strong>RC 与 RR 行为差异易混淆</strong>：ReadView 生成时机不同，同一个查询在不同隔离级别下结果不同，排查问题容易踩坑。</li>
+</ol>
+<h2 id="七、小结"><a href="#七、小结" class="headerlink" title="七、小结"></a>七、小结</h2><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>本质</td>
+<td>用多版本 + ReadView 实现”读看到该看的那一版”</td>
+</tr>
+<tr>
+<td>基础</td>
+<td>隐藏字段 + undo log 版本链 + ReadView</td>
+</tr>
+<tr>
+<td>生效范围</td>
+<td>仅快照读，RC 和 RR 隔离级别</td>
+</tr>
+<tr>
+<td>优点</td>
+<td>读写并发、一致性快照、少加锁、回滚复用</td>
+</tr>
+<tr>
+<td>缺点</td>
+<td>存储开销、版本链遍历、purge 压力、长事务风险、不解决幻读</td>
+</tr>
+</tbody></table>
+<p>一句话：MVCC 用空间换并发，让读事务看到一致性快照，代价是版本存储和清理成本，以及必须配合锁机制才能完整解决隔离问题。</p>
+
+      
+    </div>
+    <footer class="article-footer">
+      <a data-url="https://qiu536.github.io/2026/12/20/mvcc-principle/" data-id="cuid8UU7EUkeAJcrcD3eoVQi0" data-title="MVCC 原理：读写为什么能并发不冲突" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      
+      
+      
+  <ul class="article-tag-list" itemprop="keywords"><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/MySQL/" rel="tag">MySQL</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E4%BA%8B%E5%8A%A1/" rel="tag">事务</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li></ul>
+
+    </footer>
+  </div>
+  
+</article>
+
+
+
+  
     <article id="post-jwt-principle" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
   <div class="article-meta">
     <a href="/2026/12/13/jwt-principle/" class="article-date">
@@ -312,7 +491,7 @@
       
     </div>
     <footer class="article-footer">
-      <a data-url="https://qiu536.github.io/2026/12/13/jwt-principle/" data-id="cuid6zqF0XjGs44Sh7DvGf1kb" data-title="JWT 底层原理：为什么是三段式，为什么双端都能解码" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      <a data-url="https://qiu536.github.io/2026/12/13/jwt-principle/" data-id="cuidVNPr7F5lVAMtmDY7TzSYL" data-title="JWT 底层原理：为什么是三段式，为什么双端都能解码" class="article-share-link"><span class="fa fa-share">分享</span></a>
       
       
       
@@ -346,7 +525,7 @@
   <div class="widget-wrap">
     <h3 class="widget-title">标签</h3>
     <div class="widget">
-      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/JWT/" rel="tag">JWT</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" rel="tag">登录鉴权</a></li></ul>
+      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/JWT/" rel="tag">JWT</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/MySQL/" rel="tag">MySQL</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E4%BA%8B%E5%8A%A1/" rel="tag">事务</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" rel="tag">登录鉴权</a></li></ul>
     </div>
   </div>
 
@@ -356,7 +535,7 @@
   <div class="widget-wrap">
     <h3 class="widget-title">标签云</h3>
     <div class="widget tagcloud">
-      <a href="/tags/JWT/" style="font-size: 10px;">JWT</a> <a href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" style="font-size: 10px;">底层原理</a> <a href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" style="font-size: 10px;">登录鉴权</a>
+      <a href="/tags/JWT/" style="font-size: 10px;">JWT</a> <a href="/tags/MySQL/" style="font-size: 10px;">MySQL</a> <a href="/tags/%E4%BA%8B%E5%8A%A1/" style="font-size: 10px;">事务</a> <a href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" style="font-size: 20px;">底层原理</a> <a href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" style="font-size: 10px;">登录鉴权</a>
     </div>
   </div>
 
@@ -376,6 +555,10 @@
     <h3 class="widget-title">最新文章</h3>
     <div class="widget">
       <ul>
+        
+          <li>
+            <a href="/2026/12/20/mvcc-principle/">MVCC 原理：读写为什么能并发不冲突</a>
+          </li>
         
           <li>
             <a href="/2026/12/13/jwt-principle/">JWT 底层原理：为什么是三段式，为什么双端都能解码</a>
