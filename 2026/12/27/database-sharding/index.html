@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  
+  
+  <title>分库分表：核心机制与代价 | 技术学习笔记</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+  <meta name="description" content="分库分表：核心机制与代价分库分表改变的不是表结构，而是整条数据访问路径：主键不再自增、查询不再自由、事务不再本地、扩容不再无损。抓住四条主线就够了——什么时候拆、按什么拆、拆完付出什么、怎么扩。  一、什么时候才需要拆单库单表的瓶颈落在三处：索引太大放不进 Buffer Pool 导致磁盘随机 IO 上升（HDD 上尤其明显）、写入并发撞上页分裂与锁竞争、单机连接数与 IO 到顶。 数据量本身不是">
+<meta property="og:type" content="article">
+<meta property="og:title" content="分库分表：核心机制与代价">
+<meta property="og:url" content="https://qiu536.github.io/2026/12/27/database-sharding/index.html">
+<meta property="og:site_name" content="技术学习笔记">
+<meta property="og:description" content="分库分表：核心机制与代价分库分表改变的不是表结构，而是整条数据访问路径：主键不再自增、查询不再自由、事务不再本地、扩容不再无损。抓住四条主线就够了——什么时候拆、按什么拆、拆完付出什么、怎么扩。  一、什么时候才需要拆单库单表的瓶颈落在三处：索引太大放不进 Buffer Pool 导致磁盘随机 IO 上升（HDD 上尤其明显）、写入并发撞上页分裂与锁竞争、单机连接数与 IO 到顶。 数据量本身不是">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-27T13:18:00.000Z">
+<meta property="article:modified_time" content="2026-12-27T13:27:25.893Z">
+<meta property="article:author" content="睡得犯困了">
+<meta property="article:tag" content="分库分表">
+<meta property="article:tag" content="数据库">
+<meta name="twitter:card" content="summary">
+  
+    <link rel="alternate" href="/atom.xml" title="技术学习笔记" type="application/atom+xml">
+  
+  
+    <link rel="shortcut icon" href="/favicon.png">
+  
+  
+  
+<link rel="stylesheet" href="/css/style.css">
+
+  
+    
+<link rel="stylesheet" href="/fancybox/jquery.fancybox.min.css">
+
+  
+  
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fork-awesome@1.2.0/css/fork-awesome.min.css">
+
+  <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<meta name="generator" content="Hexo 8.1.2"></head>
+
+<body>
+  <div id="container">
+    <div id="wrap">
+      <header id="header">
+  <div id="banner"></div>
+  <div id="header-outer" class="outer">
+    <div id="header-title" class="inner">
+      <h1 id="logo-wrap">
+        <a href="/" id="logo">技术学习笔记</a>
+      </h1>
+      
+        <h2 id="subtitle-wrap">
+          <a href="/" id="subtitle">底层原理 · 工程实践 · 持续记录</a>
+        </h2>
+      
+    </div>
+    <div id="header-inner" class="inner">
+      <nav id="main-nav">
+        <a id="main-nav-toggle" class="nav-icon"><span class="fa fa-bars"></span></a>
+        
+          <a class="main-nav-link" href="/">Home</a>
+        
+          <a class="main-nav-link" href="/archives">Archives</a>
+        
+      </nav>
+      <nav id="sub-nav">
+        
+        
+          <a class="nav-icon" href="/atom.xml" title="RSS 订阅"><span class="fa fa-rss"></span></a>
+        
+        <a class="nav-icon nav-search-btn" title="搜索"><span class="fa fa-search"></span></a>
+      </nav>
+      <div id="search-form-wrap">
+        <form action="//google.com/search" method="get" accept-charset="UTF-8" class="search-form"><input type="search" name="q" class="search-form-input" placeholder="搜索"><button type="submit" class="search-form-submit">&#xF002;</button><input type="hidden" name="sitesearch" value="https://qiu536.github.io"></form>
+      </div>
+    </div>
+  </div>
+</header>
+
+      <div class="outer">
+        <section id="main"><article id="post-database-sharding" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
+  <div class="article-meta">
+    <a href="/2026/12/27/database-sharding/" class="article-date">
+  <time class="dt-published" datetime="2026-12-27T13:18:00.000Z" itemprop="datePublished">2026-12-27</time>
+</a>
+    
+  <div class="article-category">
+    <a class="article-category-link" href="/categories/%E6%95%B0%E6%8D%AE%E5%BA%93/">数据库</a>
+  </div>
+
+  </div>
+  <div class="article-inner">
+    
+    
+      <header class="article-header">
+        
+  
+    <h1 class="p-name article-title" itemprop="headline name">
+      分库分表：核心机制与代价
+    </h1>
+  
+
+      </header>
+    
+    <div class="e-content article-entry" itemprop="articleBody">
+      
+        <h1 id="分库分表：核心机制与代价"><a href="#分库分表：核心机制与代价" class="headerlink" title="分库分表：核心机制与代价"></a>分库分表：核心机制与代价</h1><p>分库分表改变的不是表结构，而是整条数据访问路径：主键不再自增、查询不再自由、事务不再本地、扩容不再无损。抓住四条主线就够了——<strong>什么时候拆、按什么拆、拆完付出什么、怎么扩</strong>。</p>
+<hr>
+<h2 id="一、什么时候才需要拆"><a href="#一、什么时候才需要拆" class="headerlink" title="一、什么时候才需要拆"></a>一、什么时候才需要拆</h2><p>单库单表的瓶颈落在三处：索引太大放不进 Buffer Pool 导致磁盘随机 IO 上升（HDD 上尤其明显）、写入并发撞上页分裂与锁竞争、单机连接数与 IO 到顶。</p>
+<p><strong>数据量本身不是拆分的充分理由</strong>。按成本从低到高逐级试，每一级都便宜且可逆：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">补索引/改 SQL → 加缓存 → 读写分离 → 冷热归档 → 垂直分库 → 水平分库分表</span><br></pre></td></tr></table></figure>
+
+<p>越过前几步直接分表，会把「SQL 慢」变成「SQL 慢 + 路由复杂 + 事务难搞 + 迁移痛苦」。</p>
+<hr>
+<h2 id="二、按什么拆"><a href="#二、按什么拆" class="headerlink" title="二、按什么拆"></a>二、按什么拆</h2><p><strong>先垂直，后水平。</strong></p>
+<ul>
+<li><strong>垂直分表</strong>：宽表按列拆主表 + 扩展表，单行变小，热点查询少读冷字段。</li>
+<li><strong>垂直分库</strong>：按业务域拆库（订单库 &#x2F; 商品库），业务边界天然就是事务边界，代价最低。</li>
+<li><strong>水平拆分</strong>：单表行数或写入量触顶，按规则分散到多库多表。只分表不分库仅缓解索引体积，连接数和 IO 仍在单机；分库又分表才真正突破单机上限。</li>
+</ul>
+<h3 id="分片键：最不可逆的决策"><a href="#分片键：最不可逆的决策" class="headerlink" title="分片键：最不可逆的决策"></a>分片键：最不可逆的决策</h3><p>分片键决定一行落在哪个分片，也决定后续所有查询的形态。它由<strong>业务查询模式倒推</strong>，不是由数据量倒推：</p>
+<ul>
+<li>绝大多数核心查询必须带它，否则请求广播到全部分片；</li>
+<li>分布要均匀、基数足够大，且不频繁更新（改分片键等于跨片迁移数据）；</li>
+<li>一旦定错，几乎无法低成本改正。</li>
+</ul>
+<h3 id="路由的两种典型分片法"><a href="#路由的两种典型分片法" class="headerlink" title="路由的两种典型分片法"></a>路由的两种典型分片法</h3><table>
+<thead>
+<tr>
+<th>算法</th>
+<th>规则</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>哈希取模</td>
+<td><code>hash(key) % N</code></td>
+<td>分布均匀，但范围查询失效，扩容改 N 时几乎全量迁移</td>
+</tr>
+<tr>
+<td>范围 &#x2F; 时间</td>
+<td>按 id 区间或月份</td>
+<td>天然支持范围查询与冷热分层，但最新区间写入热点</td>
+</tr>
+</tbody></table>
+<p><strong>基因法</strong>解决一个常见矛盾：既要按 <code>user_id</code> 查列表，又要按 <code>order_id</code> 查详情。生成订单号时把 <code>user_id</code> 的低若干位嵌进去，路由时对订单号取相同低位，两个维度都能直达单分片，无需广播。代价是分片位数定死后不便扩大。</p>
+<hr>
+<h2 id="三、拆完要付的三笔账"><a href="#三、拆完要付的三笔账" class="headerlink" title="三、拆完要付的三笔账"></a>三、拆完要付的三笔账</h2><h3 id="1-跨片查询的归并成本"><a href="#1-跨片查询的归并成本" class="headerlink" title="1. 跨片查询的归并成本"></a>1. 跨片查询的归并成本</h3><p>不带分片键的查询会发往所有分片再归并。<code>COUNT</code>、<code>SUM</code>、<code>GROUP BY</code>、<code>ORDER BY</code> 都不能简单相加：<code>COUNT(DISTINCT)</code> 要去重后汇总，<code>AVG</code> 必须按 <code>SUM / COUNT</code> 重算。</p>
+<p>最典型的是深分页：<code>LIMIT 100000, 20</code> 只能下推成每个分片各取 100020 条，再全局排序，网络与内存线性放大。解法是<strong>游标分页</strong>（<code>WHERE create_time &lt; 上一页末值 LIMIT 20</code>），每片只取 20 条。</p>
+<p>JOIN 靠两类表规避：主子表用相同分片规则做<strong>绑定表</strong>，让 JOIN 下推为本地 JOIN；字典表做<strong>全局表</strong>，每片冗余一份完整副本。</p>
+<h3 id="2-主键必须全局唯一"><a href="#2-主键必须全局唯一" class="headerlink" title="2. 主键必须全局唯一"></a>2. 主键必须全局唯一</h3><p>各分片自增会撞号，UUID 无序又会导致 B+树频繁页分裂。工程主流是<strong>雪花算法</strong>（时间戳 + 机器号 + 序列号，64 位趋势递增）或<strong>数据库号段</strong>（一次申请一段本地缓存）。前者要处理时钟回拨，后者依赖 DB 可用性。</p>
+<p>注意趋势递增不等于严格递增，按主键排序未必等于按创建时间排序。</p>
+<h3 id="3-本地事务失效"><a href="#3-本地事务失效" class="headerlink" title="3. 本地事务失效"></a>3. 本地事务失效</h3><p>跨库后无法用一个本地事务覆盖多个实例：</p>
+<ul>
+<li><strong>XA &#x2F; 2PC</strong>：强一致，但两阶段阻塞、锁持有时间长；</li>
+<li><strong>TCC &#x2F; Saga &#x2F; 本地消息表</strong>：最终一致，需补偿与幂等，不隔离中间态。</li>
+</ul>
+<p>成本最低的解法不是选哪种分布式事务，而是<strong>通过分片键让一笔交易落在同一分片</strong>，从源头避免跨库。</p>
+<hr>
+<h2 id="四、怎么扩"><a href="#四、怎么扩" class="headerlink" title="四、怎么扩"></a>四、怎么扩</h2><p>哈希取模从 8 库扩到 16 库时，绝大多数行路由改变，等于全量重排。两条主流路径：</p>
+<ul>
+<li><strong>倍增扩容</strong>：预先按 2 的幂规划，从 N 扩到 2N 时只有一半数据需要迁移。</li>
+<li><strong>双写迁移</strong>：新旧库同时写 → 后台追平历史数据 → 校验条数与金额汇总 → 灰度切读 → 保留旧库写入以便回切。</li>
+</ul>
+<p>扩容真正难的不是「写」，而是切换时的一致性校验与回滚预案。</p>
+<hr>
+<h2 id="五、优点与缺点"><a href="#五、优点与缺点" class="headerlink" title="五、优点与缺点"></a>五、优点与缺点</h2><table>
+<thead>
+<tr>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>存储、连接、IO、CPU 压力分散到多实例，可水平扩展</td>
+<td>不带分片键即广播，深分页、跨片 JOIN、复杂聚合变重</td>
+</tr>
+<tr>
+<td>并行写入提升吞吐，减少单表页分裂与锁竞争</td>
+<td>本地事务失效，分布式事务要么阻塞要么需补偿</td>
+</tr>
+<tr>
+<td>故障域隔离，冷热分片可分别迁移到不同介质</td>
+<td>唯一索引必须带分片键，全局唯一约束难保证</td>
+</tr>
+<tr>
+<td>配合读写分离进一步扛读流量</td>
+<td>物理表膨胀，DDL、监控、备份全部按分片展开</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="六、小结"><a href="#六、小结" class="headerlink" title="六、小结"></a>六、小结</h2><p>分库分表的本质，是把「单机内部的 B+树与事务」升级成「网络之上的路由与协调」。换来水平扩展，代价是查询自由度、事务简单性和运维可控性。</p>
+<p>三条判断：</p>
+<ol>
+<li><strong>分片键决定一切</strong>——由查询模式倒推，不由数据量倒推。</li>
+<li><strong>能让请求落单分片，就绝不让广播发生</strong>——这是性能生死线。</li>
+<li><strong>先榨干单机，再谈拆分</strong>——它是最后一级杠杆，不是第一反应。</li>
+</ol>
+
+      
+    </div>
+    <footer class="article-footer">
+      <a data-url="https://qiu536.github.io/2026/12/27/database-sharding/" data-id="cuidntJBztI4Sa9IfpEjJ8S-H" data-title="分库分表：核心机制与代价" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      
+      
+      
+  <ul class="article-tag-list" itemprop="keywords"><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E5%88%86%E5%BA%93%E5%88%86%E8%A1%A8/" rel="tag">分库分表</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" rel="tag">数据库</a></li></ul>
+
+    </footer>
+  </div>
+  
+    
+<nav id="article-nav">
+  
+  
+    <a href="/2026/12/20/mvcc-principle/" id="article-nav-older" class="article-nav-link-wrap">
+      <strong class="article-nav-caption">后一篇</strong>
+      <div class="article-nav-title">MVCC 原理：读写为什么能并发不冲突</div>
+    </a>
+  
+</nav>
+
+  
+</article>
+
+
+</section>
+        
+          <aside id="sidebar">
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">分类</h3>
+    <div class="widget">
+      <ul class="category-list"><li class="category-list-item"><a class="category-list-link" href="/categories/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/">底层原理</a></li><li class="category-list-item"><a class="category-list-link" href="/categories/%E6%95%B0%E6%8D%AE%E5%BA%93/">数据库</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">标签</h3>
+    <div class="widget">
+      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/JWT/" rel="tag">JWT</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/MySQL/" rel="tag">MySQL</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E4%BA%8B%E5%8A%A1/" rel="tag">事务</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%88%86%E5%BA%93%E5%88%86%E8%A1%A8/" rel="tag">分库分表</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" rel="tag">底层原理</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" rel="tag">数据库</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" rel="tag">登录鉴权</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">标签云</h3>
+    <div class="widget tagcloud">
+      <a href="/tags/JWT/" style="font-size: 10px;">JWT</a> <a href="/tags/MySQL/" style="font-size: 10px;">MySQL</a> <a href="/tags/%E4%BA%8B%E5%8A%A1/" style="font-size: 10px;">事务</a> <a href="/tags/%E5%88%86%E5%BA%93%E5%88%86%E8%A1%A8/" style="font-size: 10px;">分库分表</a> <a href="/tags/%E5%BA%95%E5%B1%82%E5%8E%9F%E7%90%86/" style="font-size: 20px;">底层原理</a> <a href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" style="font-size: 10px;">数据库</a> <a href="/tags/%E7%99%BB%E5%BD%95%E9%89%B4%E6%9D%83/" style="font-size: 10px;">登录鉴权</a>
+    </div>
+  </div>
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">归档</h3>
+    <div class="widget">
+      <ul class="archive-list"><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/12/">十二月 2026</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">最新文章</h3>
+    <div class="widget">
+      <ul>
+        
+          <li>
+            <a href="/2026/12/27/database-sharding/">分库分表：核心机制与代价</a>
+          </li>
+        
+          <li>
+            <a href="/2026/12/20/mvcc-principle/">MVCC 原理：读写为什么能并发不冲突</a>
+          </li>
+        
+          <li>
+            <a href="/2026/12/13/jwt-principle/">JWT 底层原理：为什么是三段式，为什么双端都能解码</a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+
+  
+</aside>
+        
+      </div>
+      <footer id="footer">
+  
+  <div class="outer">
+    <div id="footer-info" class="inner">
+      
+      &copy; 2026 睡得犯困了<br>
+      Powered by <a href="https://hexo.io/" target="_blank">Hexo</a>
+    </div>
+  </div>
+</footer>
+
+    </div>
+    <nav id="mobile-nav">
+  
+    <a href="/" class="mobile-nav-link">Home</a>
+  
+    <a href="/archives" class="mobile-nav-link">Archives</a>
+  
+</nav>
+    
+
+
+<script src="/js/jquery-3.6.4.min.js"></script>
+
+
+
+  
+<script src="/fancybox/jquery.fancybox.min.js"></script>
+
+
+
+
+<script src="/js/script.js"></script>
+
+
+
+
+
+  </div>
+</body>
+</html>
